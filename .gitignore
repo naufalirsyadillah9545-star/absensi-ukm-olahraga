@@ -1,0 +1,6 @@
+# tooling agent (bukan bagian aplikasi)
+.agents/
+.opencode/
+skills/
+AGENTS.md
+antislop.md
