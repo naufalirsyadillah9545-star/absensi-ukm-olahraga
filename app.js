@@ -816,7 +816,7 @@ function openStudentForm(id=null){
   <div class="form-grid">
     <div class="field"><label>NIM</label><input id="sNis" value="${esc(s?.nim||s?.nis||'')}"></div>
     <div class="field"><label>Nama</label><input id="sName" value="${esc(s?.name||'')}"></div>
-    <div class="field"><label>Kelas</label><select id="sClass"></select></div>
+    <div class="field"><label>Cabor</label><select id="sClass"></select></div>
     <div class="field"><label>Jenis Kelamin</label><select id="sGender"><option value="L">Laki-laki</option><option value="P">Perempuan</option></select></div>
     <div class="field full"><label>Akun Anggota (opsional, untuk absen sendiri)</label><select id="sUser"><option value="">- Tidak terhubung -</option>${anggota.map(u=>`<option value="${u.id}" ${s?.userId===u.id?'selected':''}>${esc(u.username)} — ${esc(u.name)}</option>`).join('')}</select></div>
   </div>
