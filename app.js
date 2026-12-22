@@ -22,6 +22,7 @@ async function initDB(){
     }
   });
   await seed();
+  await cleanupDemoStudents();
   await migrateRoles();
 }
 
@@ -31,6 +32,8 @@ async function migrateRoles(){
   const users=await db.getAll('users');
   for(const u of users){
     if(map[u.role]){ u.role=map[u.role]; await db.put('users',u); }
+    // bersihkan nama demo di akun lama
+    if(u.username==='siswa1' && u.name==='Andi Pratama'){ u.name='Anggota Satu'; await db.put('users',u); }
   }
   // pastikan tiap cabor punya akun pelatih sendiri
   const classes=await db.getAll('classes');
@@ -61,14 +64,13 @@ function inMyCabor(cid){ const m=myClassId(); return m==null||String(m)===String
 function isAdmin(){ return !!(state.user && state.user.role==='admin'); }
 
 async function seed(){
-  const students = await db.getAll('students');
-  if(students.length && students[0].nim) return;
-  // clear all stores if old data present or re-seed
+  // hanya sekali di DB baru; DB lama tidak ditimpa
+  if((await db.getAll('classes')).length) return;
   for(const s of STORES){ const rows=await db.getAll(s); for(const r of rows) await db.delete(s,r.id); }
   // admin
   await db.add('users',{username:'admin',password:'admin123',name:'Administrator',role:'admin',createdAt:Date.now()});
   await db.add('users',{username:'guru1',password:'guru123',name:'Budi Santoso',role:'pelatih',createdAt:Date.now()});
-  const siswaUser = await db.add('users',{username:'siswa1',password:'siswa123',name:'Andi Pratama',role:'anggota',createdAt:Date.now()});
+  await db.add('users',{username:'siswa1',password:'siswa123',name:'Anggota Satu',role:'anggota',createdAt:Date.now()});
   // cabors (sports)
   const sports = ['Archery','Badminton','Voli','Futsal','Basket','Rugby','Taekwondo'];
   const caborIds = [];
@@ -80,25 +82,25 @@ async function seed(){
   for(let i=0;i<sports.length;i++){
     await db.add('users',{username:sports[i].toLowerCase(),password:'pelatih123',name:'Pelatih '+sports[i],role:'pelatih',classId:caborIds[i],createdAt:Date.now()});
   }
-  // students (athletes)
-  const names = ['Andi Pratama','Siti Nurhaliza','Rudi Hartono','Dewi Lestari','Eko Prasetyo','Fitri Handayani','Gilang Ramadhan','Hana Pertiwi','Joko Widodo','Kartika Sari','Lukman Hakim','Maya Indah'];
-  for(let i=0;i<names.length;i++){
-    const stu={name:names[i],nim:'2024'+String(i+1).padStart(3,'0'),classId:caborIds[i % caborIds.length],gender:i%2?'P':'L',createdAt:Date.now()};
-    if(i===0) stu.userId=siswaUser;
-    await db.add('students',stu);
-  }
+  // TANPA data atlet contoh — atlet diinput sendiri lewat menu Atlet
   // schedules
   for(const cid of caborIds){
     await db.add('schedules',{classId:cid,subject:'Latihan Rutin',day:'Senin',start:'16:00',end:'18:00',teacher:'Pelatih',createdAt:Date.now()});
   }
   // settings
   await db.put('settings',{id:1,key:'school',value:{name:'Universitas Muhammadiyah Cirebon',lat:-6.2,lng:106.8,radius:200},createdAt:Date.now()});
-  // sample attendance
-  const st = await db.getAll('students');
-  const today = new Date().toISOString().slice(0,10);
-  for(const s of st.slice(0,3)){
-    await db.add('attendance',{studentId:s.id,classId:s.classId,date:today,status:'hadir',photo:null,lat:-6.2,lng:106.8,createdAt:Date.now()});
-  }
+}
+
+// hapus atlet contoh bawaan lama (nama+nim seed) beserta riwayat absensinya
+const DEMO_STUDENT_NAMES=['Andi Pratama','Siti Nurhaliza','Rudi Hartono','Dewi Lestari','Eko Prasetyo','Fitri Handayani','Gilang Ramadhan','Hana Pertiwi','Joko Widodo','Kartika Sari','Lukman Hakim','Maya Indah'];
+async function cleanupDemoStudents(){
+  const studs=await db.getAll('students');
+  const demo=studs.filter(s=>DEMO_STUDENT_NAMES.includes(s.name) && /^2024\d{3}$/.test(String(s.nim||s.nis||'')));
+  if(!demo.length) return;
+  const ids=new Set(demo.map(s=>s.id));
+  for(const s of demo) await db.delete('students',s.id);
+  const att=await db.getAll('attendance');
+  for(const a of att){ if(ids.has(a.studentId)) await db.delete('attendance',a.id); }
 }
 
 // ---------- State ----------
@@ -253,8 +255,6 @@ function loginView(){
         <div class="field"><label>Username</label><input id="u" autocomplete="username"></div>
         <div class="field"><label>Password</label><input id="p" type="password" autocomplete="current-password"></div>
         <button class="btn primary w-full" id="loginBtn">Masuk</button>
-        <div class="sso-divider"><span>atau</span></div>
-        <button class="btn ghost w-full" id="googleBtn">Login dengan Google</button>
       </div>
     </main>
     <footer class="sso-footer"><p>&copy; ${new Date().getFullYear()} Absensi Cabor &middot; Sistem Kehadiran Atlet Mahasiswa</p></footer>
@@ -269,8 +269,6 @@ function bindLogin(){
   };
   btn.onclick=doLogin;
   document.getElementById('p').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
-  const gb=document.getElementById('googleBtn');
-  if(gb) gb.onclick=()=>{ toast('SSO Google belum dikonfigurasi.','warning'); };
 }
 
 // ---------- Shell ----------
@@ -812,12 +810,15 @@ function bindStudentRowEvents(){
 }
 function openStudentForm(id=null){
   const s=id?_studentsCache.find(x=>x.id===id):null;
+  Promise.all([all('users')]).then(([users])=>{
+  const anggota=users.filter(u=>u.role==='anggota');
   showModal(`<h2>${id?'Edit':'Tambah'} Atlet Mahasiswa</h2>
   <div class="form-grid">
     <div class="field"><label>NIM</label><input id="sNis" value="${esc(s?.nim||s?.nis||'')}"></div>
     <div class="field"><label>Nama</label><input id="sName" value="${esc(s?.name||'')}"></div>
     <div class="field"><label>Kelas</label><select id="sClass"></select></div>
     <div class="field"><label>Jenis Kelamin</label><select id="sGender"><option value="L">Laki-laki</option><option value="P">Perempuan</option></select></div>
+    <div class="field full"><label>Akun Anggota (opsional, untuk absen sendiri)</label><select id="sUser"><option value="">- Tidak terhubung -</option>${anggota.map(u=>`<option value="${u.id}" ${s?.userId===u.id?'selected':''}>${esc(u.username)} — ${esc(u.name)}</option>`).join('')}</select></div>
   </div>
   <div class="footer"><button class="btn ghost" onclick="closeModal()">Batal</button><button class="btn primary" id="saveStudent">Simpan</button></div>`);
   const sel=document.getElementById('sClass');
@@ -827,10 +828,13 @@ function openStudentForm(id=null){
   sel.innerHTML=opts.map(c=>`<option value="${c.id}" ${s?.classId===c.id?'selected':''}>${esc(c.name)}</option>`).join('');
   if(s) document.getElementById('sGender').value=s.gender;
   document.getElementById('saveStudent').onclick=async()=>{
+    const uid=document.getElementById('sUser').value;
     const obj={nim:document.getElementById('sNis').value,name:document.getElementById('sName').value,classId:parseInt(document.getElementById('sClass').value),gender:document.getElementById('sGender').value,createdAt:Date.now()};
-    if(id){ obj.id=id; await put('students',obj); } else await add('students',obj);
+    if(uid) obj.userId=parseInt(uid);
+    if(id){ obj.id=id; if(!uid) delete obj.userId; await put('students',obj); } else await add('students',obj);
     closeModal(); toast('Tersimpan','success'); route('students');
   };
+  });
 }
 
 // ---------- Schedules ----------
