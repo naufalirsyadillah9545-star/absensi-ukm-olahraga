@@ -307,6 +307,7 @@ function shellView(){
           <div class="name">${esc(u.name)}</div>
           <div class="role">${u.role}</div>
         </div>
+        ${(u.role==='admin'||u.role==='pelatih')?`<button class="btn ghost sm w-full" id="editAccBtn">${icon('settings',14)} Ubah Akun</button>`:''}
         <button class="btn ghost sm w-full" id="logoutBtn">${icon('logout',14)} Keluar</button>
       </div>
     </aside>
@@ -337,6 +338,8 @@ function titleFor(r){ const m={dashboard:'Dashboard',attendance:'Absensi',histor
 function bindShell(){
   document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{ closeSidebar(); route(b.dataset.route); });
   document.getElementById('logoutBtn').onclick=logout;
+  const accBtn=document.getElementById('editAccBtn');
+  if(accBtn) accBtn.onclick=openAccountForm;
   document.getElementById('themeBtn').onclick=()=>{ setTheme(state.theme==='dark'?'light':'dark'); render(); };
   syncMenuBtn();
   window.removeEventListener('resize',syncMenuBtn);
@@ -896,6 +899,40 @@ async function openScheduleForm(id=null){
 }
 
 // ---------- Users ----------
+// ubah username & password sendiri (admin/pelatih) — permanen di IndexedDB
+function openAccountForm(){
+  Promise.all([db.get('users',state.user.id)]).then(([u])=>{
+    if(!u){ toast('Akun tidak ditemukan','error'); return; }
+    showModal(`<h2>Ubah Akun</h2>
+    <div class="form-grid">
+      <div class="field full"><label>Username</label><input id="accUser" value="${esc(u.username||'')}"></div>
+      <div class="field full"><label>Password Baru</label><input id="accPass" type="password" placeholder="Kosongkan jika tidak diganti"></div>
+      <div class="field full"><label>Konfirmasi Password</label><input id="accPass2" type="password" placeholder="Ulangi password baru"></div>
+    </div>
+    <div class="footer"><button class="btn ghost" onclick="closeModal()">Batal</button><button class="btn primary" id="saveAcc">Simpan</button></div>`);
+    document.getElementById('saveAcc').onclick=async()=>{
+      const username=document.getElementById('accUser').value.trim();
+      const pass=document.getElementById('accPass').value;
+      const pass2=document.getElementById('accPass2').value;
+      if(!username){ toast('Username tidak boleh kosong','error'); return; }
+      // username unik
+      const users=await all('users');
+      if(users.some(x=>x.username.toLowerCase()===username.toLowerCase() && x.id!==u.id)){ toast('Username sudah dipakai','error'); return; }
+      if(pass || pass2){
+        if(pass.length<4){ toast('Password minimal 4 karakter','error'); return; }
+        if(pass!==pass2){ toast('Konfirmasi password tidak sama','error'); return; }
+        u.password=pass;
+      }
+      u.username=username;
+      await put('users',u);
+      // sinkronkan sesi aktif
+      state.user.username=username;
+      localStorage.setItem('absensi_user',JSON.stringify(state.user));
+      closeModal(); toast('Akun diperbarui','success'); render();
+    };
+  });
+}
+
 async function usersView(){
   const users=await all('users');
   await refreshCaches();
