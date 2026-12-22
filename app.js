@@ -255,7 +255,6 @@ function loginView(){
         <button class="btn primary w-full" id="loginBtn">Masuk</button>
         <div class="sso-divider"><span>atau</span></div>
         <button class="btn ghost w-full" id="googleBtn">Login dengan Google</button>
-        <p class="small mt">Demo: admin/admin123, guru1/guru123, siswa1/siswa123</p>
       </div>
     </main>
     <footer class="sso-footer"><p>&copy; ${new Date().getFullYear()} Absensi Cabor &middot; Sistem Kehadiran Atlet Mahasiswa</p></footer>
@@ -271,7 +270,7 @@ function bindLogin(){
   btn.onclick=doLogin;
   document.getElementById('p').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
   const gb=document.getElementById('googleBtn');
-  if(gb) gb.onclick=()=>{ toast('SSO Google belum dikonfigurasi. Gunakan akun demo.','warning'); };
+  if(gb) gb.onclick=()=>{ toast('SSO Google belum dikonfigurasi.','warning'); };
 }
 
 // ---------- Shell ----------
