@@ -875,8 +875,15 @@ function bindStudentRowEvents(){
 }
 function openStudentForm(id=null){
   const s=id?_studentsCache.find(x=>x.id===id):null;
-  Promise.all([all('users')]).then(([users])=>{
-  const anggota=users.filter(u=>u.role==='anggota');
+  Promise.all([all('users'),refreshCaches()]).then(([users])=>{
+  let anggota=users.filter(u=>u.role==='anggota');
+  // pelatih: hanya akun anggota milik cabornya + akun yang belum terhubung ke atlet mana pun
+  const cidMe=myClassId();
+  if(cidMe!=null){
+    const linkedCabor=new Map();
+    _studentsCache.forEach(st=>{ if(st.userId!=null) linkedCabor.set(st.userId,st.classId); });
+    anggota=anggota.filter(u=>{ const c=linkedCabor.get(u.id); return c==null||String(c)===String(cidMe); });
+  }
   showModal(`<h2>${id?'Edit':'Tambah'} Atlet Mahasiswa</h2>
   <div class="form-grid">
     <div class="field"><label>NIM</label><input id="sNis" value="${esc(s?.nim||s?.nis||'')}"></div>
