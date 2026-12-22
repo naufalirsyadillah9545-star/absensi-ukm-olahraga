@@ -591,6 +591,27 @@ async function schedWindow(classId, dateStr){
   return start?{start,end}:null;
 }
 function nowHM(){ const d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+
+// sesi absensi manual per cabor+tanggal: 'open'|'closed' (diatur pelatih/admin lewat tombol Buka/Tutup Absen)
+async function getAttSessions(){ const r=await db.get('settings',2); return r?.value||{}; }
+async function setAttSession(classId,date,state){
+  const r=await db.get('settings',2)||{id:2,key:'attSessions',value:{}};
+  r.value=r.value||{};
+  const k=`${classId}|${date}`;
+  if(state) r.value[k]=state; else delete r.value[k];
+  await db.put('settings',r);
+}
+// true bila absen efektif terbuka: override pelatih ATAU dalam jam jadwal
+async function attEffectiveOpen(classId,date){
+  const sess=(await getAttSessions())[`${classId}|${date}`];
+  if(sess==='open') return true;
+  if(sess==='closed') return false;
+  if(date!==today()) return false;
+  const w=await schedWindow(classId,date);
+  if(!w) return false;
+  const now=nowHM();
+  return now>=w.start && now<=w.end;
+}
 async function attendanceView(){
   await refreshCaches();
   const u=state.user;
@@ -607,6 +628,7 @@ async function attendanceView(){
     </div>
     <div class="flex">
       <input type="date" id="attDate" value="${today()}" style="width:auto">
+      ${(u.role==='admin'||u.role==='pelatih')?`<button class="btn success" id="sessionBtn" style="display:none"></button>`:''}
       ${u.role!=='anggota'?`<button class="btn primary" id="manualBtn">+ Manual</button>`:''}
     </div>
   </div></div>`;
@@ -628,9 +650,11 @@ function bindAttendance(){
   const dateInput=document.getElementById('attDate');
   const syncChips=async()=>{
     if(!cf||!dateInput) return;
-    const sched=await scheduledClassIds(dateInput.value||today());
+    const date=dateInput.value||today();
+    const sched=await scheduledClassIds(date);
+    const sessions=await getAttSessions();
     const chips=Array.from(cf.querySelectorAll('.chip'));
-    chips.forEach(ch=>{ ch.style.display=sched.has(String(ch.dataset.id))?'':'none'; });
+    chips.forEach(ch=>{ const open=sessions[`${ch.dataset.id}|${date}`]==='open'; ch.style.display=(sched.has(String(ch.dataset.id))||open)?'':'none'; });
     const visible=chips.filter(ch=>ch.style.display!=='none');
     if(visible.length && !visible.some(ch=>ch.classList.contains('active'))){
       chips.forEach(x=>x.classList.remove('active'));
@@ -645,6 +669,35 @@ function bindAttendance(){
   state._attTimer=setInterval(()=>{ if(state.route==='attendance') syncChips(); },30000);
   const ab=document.getElementById('absenBtn'); if(ab) ab.onclick=()=>doSelfAttendance();
   document.getElementById('manualBtn')?.addEventListener('click',openManualAttendance);
+  // buka/tutup absen oleh pelatih/admin
+  document.getElementById('sessionBtn')?.addEventListener('click',async()=>{
+    const date=dateInput?.value||today();
+    if(date!==today()){ toast('Buka/tutup absen hanya untuk hari ini','error'); return; }
+    const chip=document.querySelector('#classFilter .chip.active');
+    let classId=chip?.dataset.id;
+    const cid=myClassId(); if(cid!=null) classId=String(cid);
+    if(!classId){ toast('Pilih cabor dulu','error'); return; }
+    const sess=(await getAttSessions())[`${classId}|${date}`];
+    const w=await schedWindow(classId,date);
+    const now=nowHM();
+    const effOpen = sess==='open' || (sess!=='closed' && w && now>=w.start && now<=w.end);
+    await setAttSession(classId,date,effOpen?'closed':'open');
+    toast(effOpen?'Absen ditutup':'Absen dibuka','success');
+    syncChips();
+  });
+}
+// update label/tombol Buka–Tutup Absen sesuai state sesi
+function updateSessionBtn(ctx){
+  const sb=document.getElementById('sessionBtn');
+  if(!sb) return;
+  const u=state.user;
+  if(!u || (u.role!=='admin'&&u.role!=='pelatih') || !ctx || ctx.date!==today()){ sb.style.display='none'; return; }
+  const {w,sess}=ctx;
+  const now=nowHM();
+  const effOpen = sess==='open' || (sess!=='closed' && w && now>=w.start && now<=w.end);
+  sb.style.display='';
+  sb.textContent = effOpen?'Tutup Absen':'Buka Absen';
+  sb.className = 'btn '+(effOpen?'danger':'success');
 }
 async function loadAttTable(){
   await refreshCaches();
@@ -662,16 +715,24 @@ async function loadAttTable(){
     if(me) classId=String(me.classId);
   }
   const empty=m=>`<div class="empty">${m}</div>`;
-  if(!classId){ el.innerHTML=empty('Tidak ada jadwal cabor pada tanggal ini'); return; }
+  if(!classId){ el.innerHTML=empty('Tidak ada jadwal cabor pada tanggal ini'); updateSessionBtn(null); return; }
   const w=await schedWindow(classId,date);
-  if(!w){ el.innerHTML=empty('Tidak ada jadwal cabor pada tanggal ini'); return; }
+  const sess=(await getAttSessions())[`${classId}|${date}`];
+  updateSessionBtn({classId,date,w,sess});
   if(date!==today()){
     el.innerHTML=empty('Absensi hanya ditampilkan pada hari & jam latihan berlangsung. Data lampau ada di menu Riwayat Absensi.');
     return;
   }
-  const now=nowHM();
-  if(now<w.start){ el.innerHTML=empty(`Nama atlet muncul pada pukul ${w.start}`); return; }
-  if(now>w.end){ el.innerHTML=empty(`Jam latihan selesai (pukul ${w.end}). Data absensi ada di menu Riwayat Absensi.`); return; }
+  if(sess==='closed'){
+    el.innerHTML=empty('Absen ditutup oleh pelatih. Hubungi pelatih untuk membuka kembali.');
+    return;
+  }
+  if(sess!=='open'){
+    if(!w){ el.innerHTML=empty('Tidak ada jadwal cabor pada tanggal ini'); return; }
+    const now=nowHM();
+    if(now<w.start){ el.innerHTML=empty(`Nama atlet muncul pada pukul ${w.start}`); return; }
+    if(now>w.end){ el.innerHTML=empty(`Jam latihan selesai (pukul ${w.end}). Data absensi ada di menu Riwayat Absensi.`); return; }
+  }
   // roster atlet live dari data Atlet — ikut bertambah/berkurang saat pelatih ubah data
   let roster=_studentsCache.filter(s=>String(s.classId)===String(classId));
   if(me) roster=roster.filter(s=>s.id===me.id);
@@ -692,6 +753,7 @@ async function doSelfAttendance(){
   const u=state.user;
   const st=await getStudentByUser(u.id);
   if(!st){ toast('Akun siswa belum terhubung ke data siswa. Hubungi admin.','error'); return; }
+  if(!(await attEffectiveOpen(st.classId,today()))){ toast('Absen belum dibuka untuk cabor ini','error'); return; }
   try{
     const photo=await capturePhoto();
     const loc=await getLocation();
